@@ -1,0 +1,76 @@
+# PS Order History+
+
+A Chrome extension that opens your **PlayStation Store order history** in a full dialog on playstation.com. You can filter, sort and export it, and it keeps **PS Plus games you claimed** separate from things you actually paid for.
+
+It's styled to look like part of playstation.com (Sony's SST font, the PlayStation blue, pill buttons and the gold PS Plus tag), so it doesn't feel like a different app.
+
+> Unofficial. Not affiliated with or endorsed by Sony Interactive Entertainment. "PlayStation" and "PS Plus" are trademarks of their owners.
+
+## Features
+
+| | |
+|---|---|
+| **Categories** | Purchased · PS Plus · Free · Subscriptions · Codes & Vouchers, each tab with a count |
+| **Filter** | Search by name or SKU, filter by year |
+| **Sort** | Newest/oldest, price paid, store value, biggest savings, name A–Z / Z–A |
+| **Stats** | Total spent, items purchased, PS Plus games claimed, store value of those games |
+| **Group by month** | Each month shows its item count and amount spent |
+| **Export** | CSV (Excel/Sheets-ready), JSON, or copy as a table. Exports follow the current filters |
+| **Ways to open it** | Profile menu → **Order History+**, the toolbar icon, or `Alt + Shift + O` |
+
+## Install
+
+1. Download or clone this repo.
+2. Open `chrome://extensions` and turn on **Developer mode**.
+3. Click **Load unpacked** and pick this folder.
+4. Sign in on [playstation.com](https://www.playstation.com) and open **Order History+** from your profile menu.
+
+Works in Chrome, Edge, Brave and other Chromium browsers (Manifest V3).
+
+## How it works
+
+```
+playstation.com page
+ └─ content.js (isolated world)
+     ├─ adds "Order History+" to the profile menu
+     ├─ fetch → web.np.playstation.com  transactionHistoryRetrieve  (orders, paged by date)
+     ├─ fetch → web.np.playstation.com  getPurchasedGameList        (library: PS Plus flag, platform)
+     ├─ normalize → one row per item, sorted into a category
+     └─ renders the dialog in a Shadow DOM (the site's CSS can't break it, and it can't break the site)
+background.js → toolbar icon click and session-storage access
+```
+
+These are the same read-only GraphQL queries that PlayStation's own Order History drawer and Game Library page use. They run with your existing signed-in session, so the extension never sees or handles a password.
+
+**How items are categorized**
+
+1. `SUBSCRIPTION` SKU → Subscriptions
+2. `VOUCHER` SKU → Codes & Vouchers
+3. Price paid > 0 → Purchased
+4. Game Library flags it as PS Plus, or the name mentions PlayStation Plus → PS Plus
+5. Free, but it had a store price, and the library doesn't say it's a regular entitlement → PS Plus (monthly game)
+6. Anything else that's free → Free (free-to-play games, demos, free add-ons)
+
+Rule 5 is a best guess. Sony's order data has no "came from PS Plus" field, so an occasional 100%-off promo can land in the PS Plus tab.
+
+## Privacy
+
+Short version: **your data never leaves your browser**, except to go back to Sony's own servers. See [PRIVACY.md](PRIVACY.md) for details.
+
+## Development
+
+No build step. It's plain JavaScript, so edit the files and click reload on the extension's card in `chrome://extensions`.
+
+```bash
+node tests/run.js   # categorization, money formatting and CSV escaping tests
+```
+
+If Sony changes its API, the dialog says *"PlayStation changed its API"*. Update the two `sha256Hash` values at the top of `content.js`. To find them, open PlayStation's own Order History drawer or Game Library page and look in DevTools → Network for the `operationName` request's `extensions` parameter.
+
+## AI usage
+
+Built with Claude (Anthropic) as a pair programmer, directed and verified by the author. See [AI_USAGE.md](AI_USAGE.md) for who did what.
+
+## License
+
+[MIT](LICENSE) © 2026 Anguram Shanmugam
