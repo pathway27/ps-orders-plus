@@ -459,13 +459,14 @@
   // ---------- entry points ----------
   // 1) Add "Order History+" right under PlayStation's own "Order History" in the profile menu
   function injectMenuItem() {
-    const orig = document.querySelector('button[data-qa$="order-history#button"]');
+    // PlayStation has rendered this item as both <button …#button> and <a …#link>
+    const orig = document.querySelector('[data-qa$="order-history#button"], [data-qa$="order-history#link"]');
     if (!orig || document.querySelector("[data-psoh-menu]")) return;
     const li = orig.closest("li") || orig;
     const clone = li.cloneNode(true);
-    const b = clone.matches("button") ? clone : clone.querySelector("button");
+    const b = clone.matches("a, button") ? clone : clone.querySelector("a, button");
     clone.setAttribute("data-psoh-menu", "");
-    b.removeAttribute("data-qa"); b.removeAttribute("data-track-click"); b.removeAttribute("data-telemetry-meta");
+    b.removeAttribute("data-qa"); b.removeAttribute("data-track-click"); b.removeAttribute("data-telemetry-meta"); b.removeAttribute("href");
     const label = [...b.querySelectorAll("*")].reverse().find((n) => n.childElementCount === 0 && /Order History/.test(n.textContent)) || b;
     label.textContent = "Order History+";
     b.addEventListener("click", (e) => {
