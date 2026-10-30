@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PS Order History+",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "View, filter, sort, categorize and export your PlayStation Store order history — PS Plus claims separated from purchases.",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": { "default_title": "Open Order History+" },
