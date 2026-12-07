@@ -8,7 +8,7 @@ PS Order History+ is built so that your purchase history stays between **your br
 |---|---|
 | Does it send my data anywhere? | **No.** The only network requests go to Sony: `web.np.playstation.com` for your orders and library, and `image.api.playstation.com` for game thumbnails. These are the same requests playstation.com itself makes. |
 | Does it see my password? | **No.** It uses the session you're already signed in with. It never shows a login form or handles credentials. |
-| What permissions does it ask for? | `storage` only. Content scripts run on `www.playstation.com` and `library.playstation.com`, nowhere else. No `tabs`, `cookies`, `history`, `<all_urls>` or remote code. |
+| What permissions does it ask for? | `storage` for the session cache, plus site access to `www.playstation.com` and `library.playstation.com` for the dialog and toolbar shortcut. |
 | Does it store my orders? | Only briefly, and only in memory. See below. |
 | Can it buy anything? | **No.** It only calls read-only queries and never touches the cart or checkout. |
 | Analytics or telemetry? | None. |
@@ -17,7 +17,7 @@ PS Order History+ is built so that your purchase history stays between **your br
 
 | Data | Kept? | Where | How long |
 |---|---|---|---|
-| Item name, date, price, SKU, platform, thumbnail URL | Yes | `chrome.storage.session` (memory) | Up to 6 hours. Cleared when Chrome closes |
+| Item name, date, price, SKU, platform, thumbnail URL | Yes | Extension session storage (memory) | Reused for up to 6 hours. Cleared when the browser closes |
 | Payment *method* label (e.g. `VISA`, `VOUCHER`) | Yes | same | same |
 | Card numbers, voucher/redeem codes, billing address | **Never read or stored** | none | none |
 | Your PSN sign-in, tokens | **Never read or stored** | none | none |
@@ -28,7 +28,7 @@ Cached data is only reused after a quick one-item check against Sony confirms th
 
 - **Signed out:** the check fails, nothing cached is shown, and you're asked to sign in.
 - **Someone else signs in:** their newest transaction differs, so the cache is thrown away and their own data is fetched.
-- **Chrome closes:** session storage is wiped.
+- **The browser closes:** session storage is wiped.
 
 Older versions (≤ 1.0.1) kept a cache on disk. Version 1.1.0 deletes it on first run.
 

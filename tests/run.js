@@ -1,7 +1,8 @@
-// Unit tests for the pure parts of content.js (no browser needed): node tests/run.js
+// Unit tests (no browser needed): node tests/run.js
 const fs = require("fs");
 const path = require("path");
 const assert = require("assert/strict");
+const vm = require("node:vm");
 
 // Load content.js in a stub environment and expose its internal helpers.
 let src = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
@@ -79,4 +80,77 @@ test("CSV formula injection is neutralized", () => {
 });
 test("thumbnails use the resizing CDN", () => assert.equal(rows[0].image, "https://image.api.playstation.com/vulcan/a.png?w=112&thumb=true"));
 
-console.log(`\n${passed} passed`);
+async function testSessionCache() {
+  const key = "psoh_cache_v3";
+  const data = { at: 123, newestId: "t1", rows: [] };
+  const get = { type: "PSOH_CACHE_GET" };
+  const set = { type: "PSOH_CACHE_SET", data };
+  const background = fs.readFileSync(path.join(__dirname, "..", "background.js"), "utf8");
+
+  for (const api of ["browser", "chrome"]) {
+    let onMessage;
+    let cached;
+    let storageFails = false;
+    const session = {
+      async get(requestedKey) {
+        assert.equal(requestedKey, key);
+        if (storageFails) throw new Error("Storage unavailable");
+        return { [key]: cached };
+      },
+      async set(values) {
+        assert.deepEqual(Object.keys(values), [key]);
+        if (storageFails) throw new Error("Quota exceeded");
+        cached = values[key];
+      },
+    };
+    const sender = { id: "test-extension", tab: { id: 1 }, url: "https://www.playstation.com/" };
+    vm.runInNewContext(background, {
+      [api]: {
+        storage: { session },
+        runtime: { id: sender.id, onMessage: { addListener(fn) { onMessage = fn; } } },
+        action: { onClicked: { addListener() {} } },
+      },
+    });
+
+    const send = (message, from = sender) => new Promise((resolve, reject) => {
+      if (onMessage(message, from, resolve) !== true) reject(new Error("No cache response"));
+    });
+    const readEmpty = await send(get);
+    const write = await send({ ...set, key: "other_key" });
+    const readBack = await send(get, { ...sender, url: "https://library.playstation.com/" });
+    test(`${api} cache uses one session key across both PlayStation hosts`, () => {
+      assert.equal(readEmpty, null);
+      assert.equal(write, true);
+      assert.deepEqual(readBack, data);
+    });
+
+    test(`${api} ignores cache messages from other contexts`, () => {
+      const unexpectedResponse = () => assert.fail("Unexpected cache response");
+      for (const from of [
+        { ...sender, url: "https://www.playstation.com.example.org/" },
+        { ...sender, url: "http://www.playstation.com/" },
+        { ...sender, id: "other-extension" },
+        { ...sender, tab: undefined },
+        { ...sender, url: undefined },
+      ]) {
+        assert.equal(onMessage(get, from, unexpectedResponse), undefined);
+        assert.equal(onMessage(set, from, unexpectedResponse), undefined);
+      }
+      assert.equal(onMessage({ type: "PSOH_OPEN" }, sender, unexpectedResponse), undefined);
+    });
+
+    storageFails = true;
+    const failedRead = await send(get);
+    const failedWrite = await send(set);
+    test(`${api} returns a cache miss on storage failures`, () => {
+      assert.equal(failedRead, null);
+      assert.equal(failedWrite, null);
+    });
+  }
+}
+
+console.log("session cache");
+testSessionCache().then(() => console.log(`\n${passed} passed`)).catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

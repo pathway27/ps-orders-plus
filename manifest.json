@@ -5,8 +5,9 @@
   "description": "View, filter, sort, categorize and export your PlayStation Store order history — PS Plus claims separated from purchases.",
   "icons": { "16": "icons/16.png", "48": "icons/48.png", "128": "icons/128.png" },
   "action": { "default_title": "Open Order History+" },
-  "background": { "service_worker": "background.js" },
+  "background": { "service_worker": "background.js", "scripts": ["background.js"] },
   "permissions": ["storage"],
+  "host_permissions": ["https://www.playstation.com/*", "https://library.playstation.com/*"],
   "content_scripts": [
     {
       "matches": ["https://www.playstation.com/*", "https://library.playstation.com/*"],

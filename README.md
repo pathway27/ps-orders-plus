@@ -1,6 +1,6 @@
 # PS Order History+
 
-A Chrome extension that opens your **PlayStation Store order history** in a full dialog on playstation.com. You can filter, sort and export it, and it keeps **PS Plus games you claimed** separate from things you actually paid for.
+A browser extension for Firefox and Chromium that opens your **PlayStation Store order history** in a full dialog on playstation.com. You can filter, sort and export it, and it keeps **PS Plus games you claimed** separate from things you actually paid for.
 
 It's styled to look like part of playstation.com (Sony's SST font, the PlayStation blue, pill buttons and the gold PS Plus tag), so it doesn't feel like a different app.
 
@@ -20,12 +20,20 @@ It's styled to look like part of playstation.com (Sony's SST font, the PlayStati
 
 ## Install
 
+### Chrome, Edge, Brave and other Chromium browsers (121+)
+
 1. Download or clone this repo.
-2. Open `chrome://extensions` and turn on **Developer mode**.
+2. Open your browser's extensions page (`chrome://extensions` in Chrome) and turn on **Developer mode**.
 3. Click **Load unpacked** and pick this folder.
 4. Sign in on [playstation.com](https://www.playstation.com) and open **Order History+** from your profile menu.
 
-Works in Chrome, Edge, Brave and other Chromium browsers (Manifest V3).
+### Firefox (128+)
+
+1. Get `ps-order-history-plus-firefox.zip` from releases. To build it from this repo, run `npm ci` and `npm run build`.
+2. Open `about:debugging#/runtime/this-firefox` and click **Load Temporary Add-on**.
+3. Select the ZIP as-is. Refresh any PlayStation tabs you already had open.
+
+Firefox removes temporary add-ons when it restarts. Load the ZIP again after restarting.
 
 ## How it works
 
@@ -59,10 +67,10 @@ Short version: **your data never leaves your browser**, except to go back to Son
 
 ## Development
 
-No build step. It's plain JavaScript, so edit the files and click reload on the extension's card in `chrome://extensions`.
+No build step. After editing, click **Reload** on the extension's card in `chrome://extensions` or `about:debugging#/runtime/this-firefox`, then refresh your PlayStation tab.
 
 ```bash
-node tests/run.js   # categorization, money formatting and CSV escaping tests
+node tests/run.js   # categorization, money formatting, CSV and session-cache tests
 ```
 
 If Sony changes its API, the dialog says *"PlayStation changed its API"*. Update the two `sha256Hash` values at the top of `content.js`. To find them, open PlayStation's own Order History drawer or Game Library page and look in DevTools → Network for the `operationName` request's `extensions` parameter.

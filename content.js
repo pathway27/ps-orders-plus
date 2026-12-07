@@ -11,7 +11,7 @@
     tx: { op: "transactionHistoryRetrieve", hash: "496f6f30273e14e92498da51447f773b1c9e30c3cfefb8739627c31673d08751", client: "checkout-app" },
     lib: { op: "getPurchasedGameList", hash: "827a423f6a8ddca4107ac01395af2ec0eafd8396fc7fa204aaf9b7ed2eefa168", client: "my-playstation" },
   };
-  const CACHE_KEY = "psoh_cache_v3";
+  const extension = globalThis.browser ?? globalThis.chrome;
   const CACHE_TTL = 6 * 60 * 60 * 1000; // 6h
 
   const CATS = {
@@ -140,20 +140,27 @@
     const probe = await gql(Q.tx, { startDate: "2008-01-01T00:00:00.000Z", endDate: new Date().toISOString(), limit: 1 });
     const newestId = probe.transactionHistoryRetrieve?.transactions?.[0]?.id || "none";
     if (!force) {
-      const cached = await storeGet(CACHE_KEY);
+      const cached = await cacheMessage({ type: "PSOH_CACHE_GET" });
       if (cached && cached.newestId === newestId && Date.now() - cached.at < CACHE_TTL) return cached;
     }
     const [txns, games] = await Promise.all([fetchTransactions(onProgress), fetchLibrary().catch(() => [])]);
     const data = { at: Date.now(), newestId, ...normalize(txns, games) };
-    await storeSet(CACHE_KEY, data);
+    await cacheMessage({ type: "PSOH_CACHE_SET", data });
     return data;
   }
 
-  const area = () => (typeof chrome !== "undefined" && chrome.storage?.session) || null;
-  async function storeGet(k) { try { return area() ? (await area().get(k))[k] : null; } catch { return null; } }
-  async function storeSet(k, v) { try { if (area()) await area().set({ [k]: v }); } catch {} }
-  // remove anything older versions left on disk
-  try { chrome.storage?.local?.remove(["psoh_cache_v1", "psoh_cache_v2"]); } catch {}
+  async function cacheMessage(message) {
+    try {
+      return (await extension?.runtime.sendMessage(message)) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  // Remove anything older versions left on disk.
+  try {
+    extension?.storage?.local?.remove(["psoh_cache_v1", "psoh_cache_v2"]).catch(() => {});
+  } catch {}
 
   // ---------- formatting ----------
   function makeFmt(sample) {
@@ -480,9 +487,7 @@
   injectMenuItem();
 
   // 2) Toolbar icon (via background.js) and 3) deep link #ps-orders-plus
-  if (typeof chrome !== "undefined" && chrome.runtime?.onMessage) {
-    chrome.runtime.onMessage.addListener((m) => { if (m?.type === "PSOH_OPEN") open(); });
-  }
+  extension?.runtime.onMessage.addListener((m) => { if (m?.type === "PSOH_OPEN") open(); });
   if (location.hash === "#ps-orders-plus") open();
   // 4) Keyboard: Alt+Shift+O
   document.addEventListener("keydown", (e) => { if (e.altKey && e.shiftKey && e.code === "KeyO") open(); });
