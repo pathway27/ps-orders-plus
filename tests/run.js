@@ -6,13 +6,13 @@ const vm = require("node:vm");
 
 // Load content.js in a stub environment and expose its internal helpers.
 let src = fs.readFileSync(path.join(__dirname, "..", "content.js"), "utf8");
-src = src.replace("window.__PSOH_OPEN__ = open;", "window.__T = { normalize, makeFmt, toDelimited, money };");
+src = src.replace("window.__PSOH_OPEN__ = open;", "window.__T = { normalize, makeFmt, toDelimited, money, parseImport, savedThumbnail };");
 global.window = {};
 global.location = { hash: "" };
 global.document = { documentElement: {}, querySelector: () => null, addEventListener() {} };
 global.MutationObserver = class { observe() {} };
 eval(src);
-const { normalize, makeFmt, toDelimited, money } = window.__T;
+const { normalize, makeFmt, toDelimited, money, parseImport, savedThumbnail } = window.__T;
 
 const NB = " "; // Sony uses a non-breaking space in "Rs 0"
 const item = (o) => ({ skuId: "EP1-CUSA1_00-GAME-E001", skuType: "STANDARD", productName: "Game", total: 0, totalFormatted: `Rs${NB}0`,
@@ -79,6 +79,43 @@ test("CSV formula injection is neutralized", () => {
   assert.ok(csv.includes("'+SUM(A1)"));
 });
 test("thumbnails use the resizing CDN", () => assert.equal(rows[0].image, "https://image.api.playstation.com/vulcan/a.png?w=112&thumb=true"));
+
+console.log("import");
+test("existing JSON exports round-trip, including nullable fields", () => {
+  const exported = JSON.parse(JSON.stringify(rows));
+  exported[0].originalFmt = null;
+  assert.deepEqual(parseImport(JSON.stringify(exported)), exported);
+});
+test("empty and malformed imports have distinct outcomes", () => {
+  assert.deepEqual(parseImport("[]"), []);
+  assert.throws(() => parseImport("["), /invalid JSON/);
+  assert.throws(() => parseImport("{}"), /Choose a JSON export/);
+});
+test("invalid categories, dates and prices cannot reach the order view", () => {
+  for (const change of [{ category: "constructor" }, { date: "bad date" }, { paid: "10" }, { original: null }]) {
+    assert.throws(() => parseImport(JSON.stringify([{ ...rows[0], ...change }])), /Order 1 is invalid/);
+  }
+});
+test("import reads only known order fields and preserves text for safe rendering", () => {
+  const name = "<img src=x>";
+  const [order] = parseImport(JSON.stringify([{ ...rows[0], name, platforms: {}, unexpected: "hidden" }]));
+  assert.equal(order.name, name);
+  assert.equal(order.platforms, undefined);
+  assert.equal(order.unexpected, undefined);
+});
+test("saved thumbnails load known PlayStation images over HTTPS", () => {
+  for (const host of ["image.api.playstation.com", "apollo2.dl.playstation.net", "cdn.sp-int.ac.playstation.net"]) {
+    const url = `https://${host}/image.png?w=112`;
+    assert.equal(savedThumbnail(url), url);
+    assert.equal(savedThumbnail(`http://${host}/image.png?w=112`), url);
+  }
+  assert.equal(savedThumbnail("http://apollo.dl.playstation.net/path/art.png?w=112"),
+    "https://apollo2.dl.playstation.net/path/art.png?w=112");
+  for (const url of ["", "bad URL", "data:image/svg+xml,test", "https://image.api.playstation.com.example.org/x",
+    "https://user@image.api.playstation.com/x", "http://example.org/x", "https://apollo.dl.playstation.net:1234/x"]) {
+    assert.equal(savedThumbnail(url), "");
+  }
+});
 
 async function testSessionCache() {
   const key = "psoh_cache_v3";

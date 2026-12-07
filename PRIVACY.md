@@ -6,7 +6,7 @@ PS Order History+ is built so that your purchase history stays between **your br
 
 | Question | Answer |
 |---|---|
-| Does it send my data anywhere? | **No.** The only network requests go to Sony: `web.np.playstation.com` for your orders and library, and `image.api.playstation.com` for game thumbnails. These are the same requests playstation.com itself makes. |
+| Does it send my data anywhere? | **No.** The only network requests go to Sony: `web.np.playstation.com` for your orders and library, and PlayStation image servers for game thumbnails. These are the same requests playstation.com itself makes. |
 | Does it see my password? | **No.** It uses the session you're already signed in with. It never shows a login form or handles credentials. |
 | What permissions does it ask for? | `storage` for the session cache, plus site access to `www.playstation.com` and `library.playstation.com` for the dialog and toolbar shortcut. |
 | Does it store my orders? | Only briefly, and only in memory. See below. |
@@ -32,14 +32,16 @@ Cached data is only reused after a quick one-item check against Sony confirms th
 
 Older versions (≤ 1.0.1) kept a cache on disk. Version 1.1.0 deletes it on first run.
 
-## Exports
+## Imports and exports
+
+When you import a saved JSON file, the extension reads it locally and keeps the orders in memory in the **Saved orders** tab. Imported orders are cleared when you close or reload the tab. When online, the browser requests thumbnails from PlayStation image servers. Orders remain browsable offline, with placeholders for unavailable thumbnails.
 
 CSV, JSON and "copy as table" are created **inside your browser** and saved directly to your computer or clipboard. Nothing is uploaded. In CSV files, any value starting with `=`, `+`, `-` or `@` is prefixed with `'` so it can't run as a formula when opened in a spreadsheet (CSV formula injection).
 
 ## Verify it yourself
 
 - Read `manifest.json`: it has one permission and two hosts.
-- Open DevTools → Network while the dialog loads. Every request goes to a `*.playstation.com` domain.
+- Open DevTools → Network while the dialog loads. Requests go to PlayStation domains.
 - Search the code for `fetch(`. There's one call site, and it points to Sony's GraphQL endpoint.
 
 ## Regulations

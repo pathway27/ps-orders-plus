@@ -1,6 +1,6 @@
 # PS Order History+
 
-A browser extension for Firefox and Chromium that opens your **PlayStation Store order history** in a full dialog on playstation.com. You can filter, sort and export it, and it keeps **PS Plus games you claimed** separate from things you actually paid for.
+A browser extension for Firefox and Chromium that opens your **PlayStation Store order history** on playstation.com. You can filter, sort and export it, or browse a saved JSON export offline. It keeps **PS Plus games you claimed** separate from things you actually paid for.
 
 It's styled to look like part of playstation.com (Sony's SST font, the PlayStation blue, pill buttons and the gold PS Plus tag), so it doesn't feel like a different app.
 
@@ -15,8 +15,9 @@ It's styled to look like part of playstation.com (Sony's SST font, the PlayStati
 | **Sort** | Newest/oldest, price paid, store value, biggest savings, name A–Z / Z–A |
 | **Stats** | Total spent, items purchased, PS Plus games claimed, store value of those games |
 | **Group by month** | Each month shows its item count and amount spent |
+| **Import** | Open a JSON export from PS Order History+ to browse its orders offline |
 | **Export** | CSV (Excel/Sheets-ready), JSON, or copy as a table. Exports follow the current filters |
-| **Ways to open it** | Profile menu → **Order History+**, the toolbar icon, or `Alt + Shift + O` |
+| **Ways to open it** | On PlayStation, use the toolbar, the profile menu or `Alt + Shift + O`. On other sites, the toolbar opens **Saved orders** |
 
 ## Install
 
@@ -34,6 +35,12 @@ It's styled to look like part of playstation.com (Sony's SST font, the PlayStati
 3. Select the ZIP as-is. Refresh any PlayStation tabs you already had open.
 
 Firefox removes temporary add-ons when it restarts. Load the ZIP again after restarting.
+
+## Browse saved orders
+
+1. On PlayStation, open **Order History+** and select **Export → JSON**. Clear any filters first if you want the full history.
+2. Click **Browse saved orders**, or click the extension toolbar icon from another site or a new tab.
+3. Select **Import JSON** and choose the export. You can search, filter, sort, and export the results again without a PlayStation sign-in or internet connection. Thumbnails load from PlayStation when online. Closing or reloading the tab clears the imported view.
 
 ## How it works
 
@@ -67,10 +74,14 @@ Short version: **your data never leaves your browser**, except to go back to Son
 
 ## Development
 
-No build step. After editing, click **Reload** on the extension's card in `chrome://extensions` or `about:debugging#/runtime/this-firefox`, then refresh your PlayStation tab.
+Chromium can load the working tree directly. For Firefox, run `npm run build` after editing, then use **Reload** on the temporary add-on card in `about:debugging#/runtime/this-firefox`. Refresh your PlayStation tab after reloading the extension.
+
+If you use mise, run `mise install` to install the Node.js version pinned in `mise.toml`.
 
 ```bash
-node tests/run.js   # categorization, money formatting, CSV and session-cache tests
+npm ci         # install the ZIP build dependency
+npm run build  # create ps-order-history-plus-firefox.zip
+npm test
 ```
 
 If Sony changes its API, the dialog says *"PlayStation changed its API"*. Update the two `sha256Hash` values at the top of `content.js`. To find them, open PlayStation's own Order History drawer or Game Library page and look in DevTools → Network for the `operationName` request's `extensions` parameter.

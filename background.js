@@ -11,17 +11,25 @@ async function accessCache(message) {
 }
 
 extension.runtime.onMessage.addListener((message, sender, sendResponse) => {
-  if (message?.type !== "PSOH_CACHE_GET" && message?.type !== "PSOH_CACHE_SET") return;
   if (sender.id !== extension.runtime.id || !sender.tab || !PLAYSTATION_PAGE.test(sender.url)) return;
+  if (message?.type === "PSOH_BROWSE") {
+    openBrowseTab().catch(() => {});
+    return;
+  }
+  if (message?.type !== "PSOH_CACHE_GET" && message?.type !== "PSOH_CACHE_SET") return;
 
   accessCache(message).then(sendResponse, () => sendResponse(null));
   return true; // Keep the response channel open while session storage is accessed.
 });
 
-// Toolbar icon → open the dialog in the current PlayStation tab (or open playstation.com first).
+function openBrowseTab() {
+  return extension.tabs.create({ url: extension.runtime.getURL("browse.html") });
+}
+
+// The toolbar opens live orders on PlayStation and saved orders elsewhere.
 extension.action.onClicked.addListener(async (tab) => {
   if (!PLAYSTATION_PAGE.test(tab.url)) {
-    await extension.tabs.create({ url: "https://www.playstation.com/#ps-orders-plus" });
+    await openBrowseTab();
     return;
   }
   await extension.tabs.sendMessage(tab.id, { type: "PSOH_OPEN" }).catch(() => {});

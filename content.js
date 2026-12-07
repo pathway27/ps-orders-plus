@@ -12,6 +12,7 @@
     lib: { op: "getPurchasedGameList", hash: "827a423f6a8ddca4107ac01395af2ec0eafd8396fc7fa204aaf9b7ed2eefa168", client: "my-playstation" },
   };
   const extension = globalThis.browser ?? globalThis.chrome;
+  const browsing = ["moz-extension:", "chrome-extension:"].includes(location.protocol);
   const CACHE_TTL = 6 * 60 * 60 * 1000; // 6h
 
   const CATS = {
@@ -131,6 +132,23 @@
 
   // 1024px originals are slow; the image CDN serves thumbnails of the same asset
   const thumb = (u) => (u ? u.replace("https://vulcan.dl.playstation.net/", "https://image.api.playstation.com/vulcan/") + (u.includes("?") ? "" : "?w=112&thumb=true") : "");
+  function savedThumbnail(image) {
+    if (!image) return "";
+    let url;
+    try {
+      url = new URL(image);
+    } catch {
+      return "";
+    }
+    if ((url.protocol !== "https:" && url.protocol !== "http:") || url.port || url.username || url.password) return "";
+    const { hostname } = url;
+    if (hostname === "image.api.playstation.com" || hostname === "cdn.sp-int.ac.playstation.net" || hostname.endsWith(".dl.playstation.net")) {
+      url.protocol = "https:";
+      if (hostname === "apollo.dl.playstation.net") url.hostname = "apollo2.dl.playstation.net";
+      return url.href;
+    }
+    return "";
+  }
   const humanize = (s) => String(s || "").toLowerCase().replace(/_/g, " ").replace(/^\w/, (c) => c.toUpperCase());
 
   // Cache lives in session storage (memory only, wiped when the browser closes) and is only reused
@@ -140,27 +158,22 @@
     const probe = await gql(Q.tx, { startDate: "2008-01-01T00:00:00.000Z", endDate: new Date().toISOString(), limit: 1 });
     const newestId = probe.transactionHistoryRetrieve?.transactions?.[0]?.id || "none";
     if (!force) {
-      const cached = await cacheMessage({ type: "PSOH_CACHE_GET" });
+      const cached = await sendMessage({ type: "PSOH_CACHE_GET" });
       if (cached && cached.newestId === newestId && Date.now() - cached.at < CACHE_TTL) return cached;
     }
     const [txns, games] = await Promise.all([fetchTransactions(onProgress), fetchLibrary().catch(() => [])]);
     const data = { at: Date.now(), newestId, ...normalize(txns, games) };
-    await cacheMessage({ type: "PSOH_CACHE_SET", data });
+    await sendMessage({ type: "PSOH_CACHE_SET", data });
     return data;
   }
 
-  async function cacheMessage(message) {
+  async function sendMessage(message) {
     try {
       return (await extension?.runtime.sendMessage(message)) ?? null;
     } catch {
       return null;
     }
   }
-
-  // Remove anything older versions left on disk.
-  try {
-    extension?.storage?.local?.remove(["psoh_cache_v1", "psoh_cache_v2"]).catch(() => {});
-  } catch {}
 
   // ---------- formatting ----------
   function makeFmt(sample) {
@@ -176,6 +189,7 @@
   // ---------- UI ----------
   const state = { data: null, cat: "all", year: "all", q: "", sort: "date-desc", group: true };
   let host, root, fmt;
+  let importRequest = 0;
 
   const CSS = `
   :host { all: initial; }
@@ -185,6 +199,7 @@
     font-family: sst, Arial, sans-serif; color: var(--ink); font-size: 14px; line-height: 1.4;
     position: fixed; inset: 0; z-index: 2147483000; display: flex; align-items: center; justify-content: center;
     background: rgba(0,0,0,.6); animation: fade .15s ease-out; }
+  .wrap.browse { background: #eaf0f7; }
   @keyframes fade { from { opacity: 0 } }
   .dlg { width: min(1120px, 94vw); height: min(860px, 90vh); background: var(--bg); border-radius: 24px; display: flex; flex-direction: column;
     overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,.35); }
@@ -209,14 +224,14 @@
   .search { flex: 1 1 240px; position: relative; }
   .search input { width: 100%; height: 40px; border-radius: 20px; border: 1px solid #c8ccd2; padding: 0 16px 0 40px; font: inherit; background: var(--card); }
   .search svg { position: absolute; left: 14px; top: 12px; }
-  select { height: 40px; border-radius: 20px; border: 1px solid #c8ccd2; padding: 0 32px 0 16px; font: inherit; background: var(--card); cursor: pointer;
-    appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%231f1f1f' fill='none' stroke-width='1.5'/%3E%3C/svg%3E");
-    background-repeat: no-repeat; background-position: right 14px center; }
+  select { height: 40px; border-radius: 20px; border: 1px solid #c8ccd2; padding: 0 12px; font: inherit; background-color: var(--card); cursor: pointer; }
   .btn { height: 40px; border-radius: 20px; padding: 0 20px; font: inherit; font-weight: 600; cursor: pointer; border: 0; display: inline-flex; align-items: center; gap: 8px; }
   .btn.primary { background: var(--blue); color: #fff; }
   .btn.primary:hover { background: var(--blue-d); }
   .btn.ghost { background: transparent; color: var(--ink); border: 1px solid #c8ccd2; }
   .btn.ghost:hover { background: #ebedf0; }
+  a.btn { text-decoration: none; }
+  .btn:disabled { opacity: .5; cursor: default; }
   .menu-wrap { position: relative; }
   .menu { position: absolute; right: 0; top: 46px; background: var(--card); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 8px; min-width: 220px; z-index: 2; }
   .menu button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 10px 12px; border-radius: 8px; font: inherit; cursor: pointer; }
@@ -241,6 +256,7 @@
   .price .save { color: var(--green); font-size: 12px; display: block; }
   .empty, .loading, .error { text-align: center; padding: 80px 16px; color: var(--ink-2); }
   .error { color: #c81b3a; }
+  .import-status { padding: 0 32px 10px; color: var(--ink-2); }
   .spinner { width: 32px; height: 32px; border-radius: 50%; border: 3px solid #d4dce9; border-top-color: var(--blue); margin: 0 auto 16px; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg) } }
   footer { padding: 10px 32px; font-size: 12px; color: var(--ink-2); border-top: 1px solid var(--line); background: var(--card); display: flex; justify-content: space-between; }
@@ -263,13 +279,14 @@
     host.id = "ps-orders-plus";
     root = host.attachShadow({ mode: "open" });
     root.innerHTML = `<style>${CSS}</style>
-      <div class="wrap" part="backdrop">
-        <div class="dlg" role="dialog" aria-modal="true" aria-labelledby="psoh-title">
+      <div class="wrap${browsing ? " browse" : ""}" part="backdrop">
+        <div class="dlg" ${browsing ? "" : 'role="dialog" aria-modal="true"'} aria-labelledby="psoh-title">
           <header>
             <div class="top">
-              <h1 id="psoh-title">Order History</h1>
+              <h1 id="psoh-title">${browsing ? "Saved orders" : "Order History"}</h1>
+              ${browsing ? '<a class="btn ghost" href="https://www.playstation.com/#ps-orders-plus">Open PlayStation</a>' : `
               <button class="icon-btn" data-act="refresh" title="Refresh from PlayStation" aria-label="Refresh">${ICON_REFRESH}</button>
-              <button class="icon-btn" data-act="close" title="Close" aria-label="Close">${ICON_X}</button>
+              <button class="icon-btn" data-act="close" title="Close" aria-label="Close">${ICON_X}</button>`}
             </div>
             <div class="stats" id="stats"></div>
             <div class="tabs" role="tablist" id="tabs"></div>
@@ -284,32 +301,45 @@
               <option value="name-asc">Name: A–Z</option><option value="name-desc">Name: Z–A</option>
             </select>
             <label class="toggle"><input type="checkbox" id="group" checked> Group by month</label>
+            ${browsing ? '<button class="btn ghost" data-act="import">Import JSON</button><input id="import-file" type="file" accept=".json,application/json" hidden>' : '<button class="btn ghost" data-act="browse">Browse saved orders</button>'}
             <div class="menu-wrap">
-              <button class="btn primary" data-act="export-menu" aria-haspopup="true">Export</button>
+              <button class="btn primary" data-act="export-menu" aria-haspopup="true" disabled>Export</button>
               <div class="menu" id="menu" hidden>
                 <button data-act="csv">CSV<small>Opens in Excel / Google Sheets</small></button>
-                <button data-act="json">JSON<small>Full detail, for scripts</small></button>
+                <button data-act="json">JSON<small>Import into Saved orders</small></button>
                 <button data-act="copy">Copy as table<small>Paste into a spreadsheet</small></button>
               </div>
             </div>
           </div>
-          <div class="list" id="list"><div class="loading"><div class="spinner"></div>Loading your orders…</div></div>
-          <footer><span id="foot"></span><span>Read-only · data from your PlayStation account</span></footer>
+          ${browsing ? '<div id="import-status" class="import-status" role="status" hidden></div>' : ''}
+          <div class="list" id="list">${browsing ? '<div class="empty">Import a JSON export from PS Order History+ to browse it here.</div>' : ""}</div>
+          <footer><span id="foot"></span><span>${browsing ? "Local file · stored in this tab" : "Read-only · data from your PlayStation account"}</span></footer>
         </div>
       </div>`;
-    document.documentElement.appendChild(host);
+    (browsing ? document.body : document.documentElement).appendChild(host);
     document.documentElement.style.overflow = "hidden";
 
     const $ = (s) => root.querySelector(s);
-    $(".wrap").addEventListener("click", (e) => { if (e.target.classList.contains("wrap")) close(); });
     root.addEventListener("click", onAction);
     $("#q").addEventListener("input", (e) => { state.q = e.target.value.trim().toLowerCase(); render(); });
     $("#year").addEventListener("change", (e) => { state.year = e.target.value; render(); });
     $("#sort").addEventListener("change", (e) => { state.sort = e.target.value; render(); });
     $("#group").addEventListener("change", (e) => { state.group = e.target.checked; render(); });
     document.addEventListener("keydown", onKey, true);
-    $("#q").focus();
-    load(false);
+    if (browsing) {
+      root.addEventListener("error", (event) => {
+        if (!event.target.matches(".row img")) return;
+        const placeholder = document.createElement("div");
+        placeholder.className = "ph";
+        event.target.replaceWith(placeholder);
+      }, true);
+      $("#import-file").addEventListener("change", importFile);
+      $("[data-act=import]").focus();
+    } else {
+      $(".wrap").addEventListener("click", (e) => { if (e.target.classList.contains("wrap")) close(); });
+      $("#q").focus();
+      load(false);
+    }
   }
 
   function close() {
@@ -318,15 +348,17 @@
     document.removeEventListener("keydown", onKey, true);
   }
   function onKey(e) {
-    if (e.key === "Tab" && host) { // keep keyboard focus inside the dialog
-      const f = [...root.querySelectorAll("button:not([hidden]), input, select")].filter((el) => el.offsetParent !== null);
+    if (e.key === "Tab" && host && !browsing) { // keep keyboard focus inside the dialog
+      const f = [...root.querySelectorAll("button:enabled, input, select")].filter((el) => el.offsetParent !== null);
       const first = f[0], last = f[f.length - 1], act = root.activeElement;
       if (e.shiftKey && (act === first || !act)) { last.focus(); e.preventDefault(); }
       else if (!e.shiftKey && (act === last || !act)) { first.focus(); e.preventDefault(); }
     }
     if (e.key === "Escape" && host) {
       const menu = root.querySelector("#menu");
-      if (!menu.hidden) menu.hidden = true; else close();
+      if (!menu.hidden) menu.hidden = true;
+      else if (browsing) return;
+      else close();
       e.stopPropagation();
     }
   }
@@ -334,16 +366,24 @@
   async function load(force) {
     if (!root) return;
     const list = root.querySelector("#list");
+    state.data = null;
+    root.querySelector("[data-act=export-menu]").disabled = true;
     list.innerHTML = `<div class="loading"><div class="spinner"></div><span id="prog">Loading your orders…</span></div>`;
     try {
-      state.data = await loadData(force, (n) => { const p = root?.querySelector("#prog"); if (p) p.textContent = `Loaded ${n} transactions…`; });
-      fmt = makeFmt(state.data.fmtSample);
-      buildYearOptions();
-      render();
+      const data = await loadData(force, (n) => { const p = list.querySelector("#prog"); if (p) p.textContent = `Loaded ${n} transactions…`; });
+      if (list.isConnected) showData(data);
     } catch (err) {
-      if (!root) return;
+      if (!list.isConnected) return;
       list.innerHTML = `<div class="error">${esc(err.message)}<br><br><button class="btn ghost" data-act="retry">Try again</button></div>`;
     }
+  }
+
+  function showData(data) {
+    state.data = data;
+    fmt = makeFmt(data.fmtSample);
+    buildYearOptions();
+    root.querySelector("[data-act=export-menu]").disabled = false;
+    render();
   }
 
   function buildYearOptions() {
@@ -358,8 +398,8 @@
       (state.year === "all" || r.date.startsWith(state.year)) &&
       (!state.q || String(r.name || "").toLowerCase().includes(state.q) || String(r.sku || "").toLowerCase().includes(state.q)));
   }
-  function filtered() {
-    const rows = baseFiltered().filter((r) => state.cat === "all" || r.category === state.cat);
+  function filtered(base = baseFiltered()) {
+    const rows = base.filter((r) => state.cat === "all" || r.category === state.cat);
     const [k, dir] = state.sort.split("-");
     const s = dir === "asc" ? 1 : -1;
     const key = { date: (r) => r.date, paid: (r) => r.paid, orig: (r) => r.original, save: (r) => r.original - r.paid, name: (r) => String(r.name || "").toLowerCase() }[k];
@@ -369,7 +409,6 @@
   function render() {
     if (!root || !state.data) return;
     const base = baseFiltered();
-    const rows = filtered();
     const sum = (arr, f) => arr.reduce((t, r) => t + f(r), 0);
 
     // stats reflect year + search (not category) so the tabs stay comparable
@@ -377,10 +416,10 @@
     const plus = base.filter((r) => r.category === "psplus");
     const bought = base.filter((r) => r.category === "purchased");
     root.querySelector("#stats").innerHTML = `
-      <div class="stat"><b>${fmt(spent)}</b><span>Total spent</span></div>
+      <div class="stat"><b>${esc(fmt(spent))}</b><span>Total spent</span></div>
       <div class="stat"><b>${bought.length}</b><span>Items purchased</span></div>
       <div class="stat plus"><b>${plus.length}</b><span>PS Plus games claimed</span></div>
-      <div class="stat"><b>${fmt(sum(plus, (r) => r.original))}</b><span>PS Plus store value</span></div>`;
+      <div class="stat"><b>${esc(fmt(sum(plus, (r) => r.original)))}</b><span>PS Plus store value</span></div>`;
 
     const counts = { all: base.length };
     base.forEach((r) => (counts[r.category] = (counts[r.category] || 0) + 1));
@@ -389,6 +428,7 @@
     root.querySelector("#tabs").innerHTML = tabs.map(([k, l]) =>
       `<button class="tab" role="tab" data-cat="${k}" aria-selected="${state.cat === k}">${l}<span class="n">${counts[k] || 0}</span></button>`).join("");
 
+    const rows = filtered(base);
     const list = root.querySelector("#list");
     if (!rows.length) { list.innerHTML = `<div class="empty">No orders match these filters.</div>`; }
     else if (state.group && state.sort.startsWith("date")) {
@@ -396,26 +436,79 @@
       rows.forEach((r) => { const k = r.date.slice(0, 7); (groups.get(k) || groups.set(k, []).get(k)).push(r); });
       list.innerHTML = [...groups].map(([k, rs]) => {
         const label = new Date(k + "-01T00:00:00").toLocaleDateString(undefined, { month: "long", year: "numeric" });
-        return `<section class="group"><h2><span>${label}</span><span>${rs.length} · ${fmt(sum(rs, (r) => r.paid))}</span></h2>${rs.map(rowHtml).join("")}</section>`;
+        return `<section class="group"><h2><span>${label}</span><span>${rs.length} · ${esc(fmt(sum(rs, (r) => r.paid)))}</span></h2>${rs.map(rowHtml).join("")}</section>`;
       }).join("");
     } else list.innerHTML = rows.map(rowHtml).join("");
 
-    root.querySelector("#foot").textContent =
-      `Showing ${rows.length} of ${state.data.rows.length} items · Updated ${new Date(state.data.at).toLocaleString()}`;
+    const source = browsing ? state.data.fileName : `Updated ${new Date(state.data.at).toLocaleString()}`;
+    root.querySelector("#foot").textContent = `Showing ${rows.length} of ${state.data.rows.length} items · ${source}`;
   }
 
   function rowHtml(r) {
-    const save = r.original > r.paid && r.category === "purchased" ? `<span class="save">Saved ${fmt(r.original - r.paid)}</span>` : "";
+    const image = browsing ? savedThumbnail(r.image) : r.image;
+    const save = r.original > r.paid && r.category === "purchased" ? `<span class="save">Saved ${esc(fmt(r.original - r.paid))}</span>` : "";
     const strike = r.original > r.paid ? `<s>${esc(r.originalFmt)}</s>` : "";
     return `<div class="row">
-      ${r.image ? `<img loading="lazy" src="${esc(r.image)}" alt="">` : `<div class="ph"></div>`}
+      ${image ? `<img loading="lazy"${browsing ? ' referrerpolicy="no-referrer"' : ""} src="${esc(image)}" alt="">` : `<div class="ph"></div>`}
       <div><div class="name" title="${esc(r.name)}">${esc(r.name)}</div>
         <div class="meta"><span class="tag ${r.category}">${CATS[r.category].label === "Subscriptions" ? "Subscription" : CATS[r.category].label}</span>
           ${r.platforms ? r.platforms.split(" / ").map((p) => `<span class="tag plat">${esc(p)}</span>`).join("") : ""}
           ${r.type === "Pre-order" ? `<span class="tag plat">Pre-order</span>` : ""}
           ${r.refunded ? `<span class="tag refund">Refunded</span>` : ""}
           <span>${dateFmt.format(new Date(r.date))}</span>${r.payment ? `<span>· ${esc(r.payment)}</span>` : ""}</div></div>
-      <div class="price"><b>${r.paid ? esc(r.paidFmt) : "Free"}</b>${strike}${save}</div></div>`;
+      <div class="price"><b>${r.paid ? esc(r.paidFmt || fmt(r.paid)) : "Free"}</b>${strike}${save}</div></div>`;
+  }
+
+  // ---------- import ----------
+  function parseImport(text) {
+    let rows;
+    try {
+      rows = JSON.parse(text);
+    } catch {
+      throw new Error("This file contains invalid JSON.");
+    }
+    if (!Array.isArray(rows)) throw new Error("Choose a JSON export from PS Order History+.");
+
+    const textFields = ["id", "txnId", "sku", "productId", "paidFmt", "originalFmt", "platforms", "payment", "type", "image"];
+    return rows.map((row, index) => {
+      if (!row || typeof row.name !== "string" || typeof row.date !== "string" ||
+          !/^\d{4}-\d{2}-\d{2}(?:T[\d:.+\-]+Z?)?$/.test(row.date) || !Number.isFinite(Date.parse(row.date)) ||
+          typeof row.category !== "string" || !Object.hasOwn(CATS, row.category) ||
+          !Number.isFinite(row.paid) || !Number.isFinite(row.original)) {
+        throw new Error(`Order ${index + 1} is invalid. Choose a JSON export from PS Order History+.`);
+      }
+      const { name, date, category, paid, original } = row;
+      const order = { name, date, category, paid, original, refunded: row.refunded === true };
+      for (const field of textFields) {
+        if (typeof row[field] === "string" || row[field] === null) order[field] = row[field];
+      }
+      if (typeof row.inLibrary === "boolean") order.inLibrary = row.inLibrary;
+      return order;
+    });
+  }
+
+  async function importFile(event) {
+    const input = event.target;
+    const file = input.files[0];
+    if (!file) return;
+    input.value = "";
+    const request = ++importRequest;
+    const status = root.querySelector("#import-status");
+    status.hidden = true;
+    try {
+      const text = await file.text().catch(() => { throw new Error("Could not read this file."); });
+      if (request !== importRequest) return;
+      const rows = parseImport(text);
+      const fmtSample = rows.find((r) => r.paid > 0 && r.paidFmt)?.paidFmt ||
+        rows.find((r) => r.original > 0 && r.originalFmt)?.originalFmt || "0.00";
+      state.cat = state.year = "all";
+      state.q = root.querySelector("#q").value = "";
+      showData({ rows, fmtSample, fileName: file.name });
+    } catch (error) {
+      if (request !== importRequest) return;
+      status.textContent = error.message;
+      status.hidden = false;
+    }
   }
 
   // ---------- export ----------
@@ -452,10 +545,12 @@
     const act = btn.dataset.act;
     if (act !== "export-menu") menu.hidden = true;
     if (act === "close") close();
+    else if (act === "browse") sendMessage({ type: "PSOH_BROWSE" });
+    else if (act === "import") root.querySelector("#import-file").click();
     else if (act === "refresh" || act === "retry") load(true);
     else if (act === "export-menu") menu.hidden = !menu.hidden;
     else if (act === "csv") download(fileBase() + ".csv", "﻿" + toDelimited(filtered(), ","), "text/csv;charset=utf-8");
-    else if (act === "json") download(fileBase() + ".json", JSON.stringify(filtered().map(({ image, ...r }) => ({ ...r, image })), null, 2), "application/json");
+    else if (act === "json") download(fileBase() + ".json", JSON.stringify(filtered(), null, 2), "application/json");
     else if (act === "copy") {
       await navigator.clipboard.writeText(toDelimited(filtered(), "\t"));
       btn.firstChild.textContent = "Copied ✓";
@@ -464,6 +559,16 @@
   }
 
   // ---------- entry points ----------
+  if (browsing) {
+    open();
+    return;
+  }
+
+  // Remove anything older versions left on disk.
+  try {
+    extension?.storage?.local?.remove(["psoh_cache_v1", "psoh_cache_v2"]).catch(() => {});
+  } catch {}
+
   // 1) Add "Order History+" right under PlayStation's own "Order History" in the profile menu
   function injectMenuItem() {
     // PlayStation has rendered this item as both <button …#button> and <a …#link>
