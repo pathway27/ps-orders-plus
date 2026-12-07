@@ -16,6 +16,7 @@ It's styled to look like part of playstation.com (Sony's SST font, the PlayStati
 | **Stats** | Total spent, items purchased, PS Plus games claimed, store value of those games |
 | **Group by month** | Each month shows its item count and amount spent |
 | **Import** | Open a JSON export from PS Order History+ to browse its orders offline |
+| **Keep last sync** | Optionally save your most recent PSN sync on this device for offline browsing after a restart |
 | **Export** | CSV (Excel/Sheets-ready), JSON, or copy as a table. Exports follow the current filters |
 | **Ways to open it** | On PlayStation, use the toolbar, the profile menu or `Alt + Shift + O`. On other sites, the toolbar opens **Saved orders** |
 
@@ -38,6 +39,12 @@ Firefox removes temporary add-ons when it restarts. Load the ZIP again after res
 
 ## Browse saved orders
 
+To keep a PSN sync, open **Saved orders** from the toolbar on a new tab and turn on **Keep last sync on this device**. Then open your PlayStation order history while signed in. The saved copy shows its last sync time and is available offline. **Clear saved history** removes the copy. Use **Refresh** in the live dialog to save a fresh copy, or turn off the setting to clear the copy and stop saving future syncs.
+
+The copy survives restarts when the extension stays installed. Firefox normally clears temporary add-on storage when it shuts down. To test persistence with the ZIP, use the same Firefox profile and follow Mozilla’s instructions for preserving temporary add-on storage. These Firefox preferences apply to all add-ons in that profile. [Mozilla’s Firefox persistence guide](https://extensionworkshop.com/documentation/develop/testing-persistent-and-restart-features/#what-do-i-do-to-ensure-i-can-test-my-extension)
+
+To browse a file instead:
+
 1. On PlayStation, open **Order History+** and select **Export → JSON**. Clear any filters first if you want the full history.
 2. Click **Browse saved orders**, or click the extension toolbar icon from another site or a new tab.
 3. Select **Import JSON** and choose the export. You can search, filter, sort, and export the results again without a PlayStation sign-in or internet connection. Thumbnails load from PlayStation when online. Closing or reloading the tab clears the imported view.
@@ -52,7 +59,7 @@ playstation.com page
      ├─ fetch → web.np.playstation.com  getPurchasedGameList        (library: PS Plus flag, platform)
      ├─ normalize → one row per item, sorted into a category
      └─ renders the dialog in a Shadow DOM (the site's CSS can't break it, and it can't break the site)
-background.js → toolbar icon click and session-storage access
+background.js → toolbar icon, session cache, and optional local copy
 ```
 
 These are the same read-only GraphQL queries that PlayStation's own Order History drawer and Game Library page use. They run with your existing signed-in session, so the extension never sees or handles a password.

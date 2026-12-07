@@ -8,8 +8,8 @@ PS Order History+ is built so that your purchase history stays between **your br
 |---|---|
 | Does it send my data anywhere? | **No.** The only network requests go to Sony: `web.np.playstation.com` for your orders and library, and PlayStation image servers for game thumbnails. These are the same requests playstation.com itself makes. |
 | Does it see my password? | **No.** It uses the session you're already signed in with. It never shows a login form or handles credentials. |
-| What permissions does it ask for? | `storage` for the session cache, plus site access to `www.playstation.com` and `library.playstation.com` for the dialog and toolbar shortcut. |
-| Does it store my orders? | Only briefly, and only in memory. See below. |
+| What permissions does it ask for? | `storage` for the session cache and optional local copy, plus site access to `www.playstation.com` and `library.playstation.com` for the dialog and toolbar shortcut. |
+| Does it store my orders? | It caches your orders in memory. You can choose to keep the last PSN sync on this device. |
 | Can it buy anything? | **No.** It only calls read-only queries and never touches the cart or checkout. |
 | Analytics or telemetry? | None. |
 
@@ -31,6 +31,10 @@ Cached data is only reused after a quick one-item check against Sony confirms th
 - **The browser closes:** session storage is wiped.
 
 Older versions (≤ 1.0.1) kept a cache on disk. Version 1.1.0 deletes it on first run.
+
+### Optional saved PSN sync
+
+**Keep last sync on this device** stores one copy of your most recent successful PSN sync in this browser profile. **Saved orders** can show that copy after you sign out of PlayStation or restart the browser, as long as the browser retains the extension’s storage. Firefox normally clears temporary add-on storage on shutdown. Anyone who can use this browser profile can open the saved copy. **Clear saved history** removes the copy. Turning the setting off also stops future syncs from being saved. The live PlayStation view still checks your signed-in session before showing order history.
 
 ## Imports and exports
 

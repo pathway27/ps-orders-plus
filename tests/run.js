@@ -186,8 +186,91 @@ async function testSessionCache() {
   }
 }
 
-console.log("session cache");
-testSessionCache().then(() => console.log(`\n${passed} passed`)).catch((error) => {
+async function testSavedHistory() {
+  const key = "psoh_saved_history_v1";
+  const browseUrl = "moz-extension://test/browse.html";
+  const sender = { id: "test-extension", tab: { id: 1 }, url: browseUrl };
+  const playstation = { ...sender, url: "https://www.playstation.com/" };
+  let saved;
+  let now = 300;
+  const local = {
+    async get(name) { assert.equal(name, key); return { [name]: saved }; },
+    async set(values) { assert.deepEqual(Object.keys(values), [key]); saved = values[key]; },
+    async remove(name) { assert.equal(name, key); saved = undefined; },
+  };
+  const background = fs.readFileSync(path.join(__dirname, "..", "background.js"), "utf8");
+  function startBackground() {
+    let onMessage;
+    vm.runInNewContext(background, {
+      Date: { now: () => now },
+      browser: {
+        storage: { local },
+        runtime: { id: sender.id, getURL: () => browseUrl, onMessage: { addListener(fn) { onMessage = fn; } } },
+        action: { onClicked: { addListener() {} } },
+      },
+    });
+    return onMessage;
+  }
+
+  let onMessage = startBackground();
+  const send = (type, properties = {}, from = sender) => new Promise((resolve, reject) => {
+    if (onMessage({ type, ...properties }, from, resolve) !== true) reject(new Error("No saved-history response"));
+  });
+  const sync = (at, syncStartedAt = at) => send("PSOH_SAVED_SYNC", {
+    data: { at, syncStartedAt, fmtSample: "$1.00", newestId: "test-id", rows },
+  }, playstation);
+  const get = () => send("PSOH_SAVED_GET");
+  const toggle = (enabled) => send("PSOH_SAVED_TOGGLE", { enabled });
+
+  await sync(100);
+  const disabled = await get();
+  await toggle(true);
+  await sync(200, 190);
+  await sync(220, 180);
+  onMessage = startBackground();
+  const restored = await get();
+  test("only opted-in syncs persist and the newest sync survives a restart", () => {
+    assert.equal(disabled.enabled, false);
+    assert.equal(disabled.snapshot, undefined);
+    assert.equal(restored.enabled, true);
+    assert.equal(restored.snapshot.at, 200);
+    assert.equal(restored.snapshot.newestId, undefined);
+    assert.deepEqual(restored.snapshot.rows, rows);
+  });
+
+  test("only Saved orders can manage the local copy and only PlayStation can sync it", () => {
+    const unexpectedResponse = () => assert.fail("Unexpected storage response");
+    assert.equal(onMessage({ type: "PSOH_SAVED_GET" }, playstation, unexpectedResponse), undefined);
+    assert.equal(onMessage({ type: "PSOH_SAVED_CLEAR" }, playstation, unexpectedResponse), undefined);
+    assert.equal(onMessage({ type: "PSOH_SAVED_SYNC" }, sender, unexpectedResponse), undefined);
+  });
+
+  await Promise.all([send("PSOH_SAVED_CLEAR"), sync(310, 290)]);
+  const cleared = await get();
+  await sync(330, 320);
+  const resynced = await get();
+  now = 340;
+  await Promise.all([toggle(false), sync(360, 350)]);
+  const optedOut = await get();
+  test("clearing and opting out cannot be undone by an in-flight sync", () => {
+    assert.equal(cleared.enabled, true);
+    assert.equal(cleared.snapshot, undefined);
+    assert.equal(resynced.snapshot.at, 330);
+    assert.equal(optedOut.enabled, false);
+    assert.equal(optedOut.snapshot, undefined);
+    assert.equal(saved, undefined);
+  });
+}
+
+async function runStorageTests() {
+  console.log("session cache");
+  await testSessionCache();
+  console.log("saved history");
+  await testSavedHistory();
+  console.log(`\n${passed} passed`);
+}
+
+runStorageTests().catch((error) => {
   console.error(error);
   process.exitCode = 1;
 });

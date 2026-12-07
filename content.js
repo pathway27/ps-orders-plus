@@ -13,6 +13,7 @@
   };
   const extension = globalThis.browser ?? globalThis.chrome;
   const browsing = ["moz-extension:", "chrome-extension:"].includes(location.protocol);
+  const SAVED_KEY = "psoh_saved_history_v1";
   const CACHE_TTL = 6 * 60 * 60 * 1000; // 6h
 
   const CATS = {
@@ -159,11 +160,16 @@
     const newestId = probe.transactionHistoryRetrieve?.transactions?.[0]?.id || "none";
     if (!force) {
       const cached = await sendMessage({ type: "PSOH_CACHE_GET" });
-      if (cached && cached.newestId === newestId && Date.now() - cached.at < CACHE_TTL) return cached;
+      if (cached && cached.newestId === newestId && Date.now() - cached.at < CACHE_TTL) {
+        await sendMessage({ type: "PSOH_SAVED_SYNC", data: cached });
+        return cached;
+      }
     }
+    const syncStartedAt = Date.now();
     const [txns, games] = await Promise.all([fetchTransactions(onProgress), fetchLibrary().catch(() => [])]);
-    const data = { at: Date.now(), newestId, ...normalize(txns, games) };
+    const data = { at: Date.now(), newestId, syncStartedAt, ...normalize(txns, games) };
     await sendMessage({ type: "PSOH_CACHE_SET", data });
+    await sendMessage({ type: "PSOH_SAVED_SYNC", data });
     return data;
   }
 
@@ -190,6 +196,7 @@
   const state = { data: null, cat: "all", year: "all", q: "", sort: "date-desc", group: true };
   let host, root, fmt;
   let importRequest = 0;
+  let savedHistory = { enabled: false };
 
   const CSS = `
   :host { all: initial; }
@@ -256,14 +263,16 @@
   .price .save { color: var(--green); font-size: 12px; display: block; }
   .empty, .loading, .error { text-align: center; padding: 80px 16px; color: var(--ink-2); }
   .error { color: #c81b3a; }
-  .import-status { padding: 0 32px 10px; color: var(--ink-2); }
+  .browse-status, .saved-controls { padding: 0 32px 10px; color: var(--ink-2); }
+  .saved-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+  .saved-controls .link { min-height: 28px; }
   .spinner { width: 32px; height: 32px; border-radius: 50%; border: 3px solid #d4dce9; border-top-color: var(--blue); margin: 0 auto 16px; animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg) } }
   footer { padding: 10px 32px; font-size: 12px; color: var(--ink-2); border-top: 1px solid var(--line); background: var(--card); display: flex; justify-content: space-between; }
   .link { background: none; border: 0; color: var(--blue); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
   @media (max-width: 720px) {
     .dlg { width: 100vw; height: 100vh; border-radius: 0; }
-    header, .bar, .list, footer { padding-left: 16px; padding-right: 16px; }
+    header, .bar, .list, footer, .browse-status, .saved-controls { padding-left: 16px; padding-right: 16px; }
     .stats { grid-template-columns: repeat(2, 1fr); }
     .row { grid-template-columns: 44px 1fr; } .row img, .row .ph { width: 44px; height: 44px; }
     .price { grid-column: 2; text-align: left; }
@@ -311,9 +320,16 @@
               </div>
             </div>
           </div>
-          ${browsing ? '<div id="import-status" class="import-status" role="status" hidden></div>' : ''}
-          <div class="list" id="list">${browsing ? '<div class="empty">Import a JSON export from PS Order History+ to browse it here.</div>' : ""}</div>
-          <footer><span id="foot"></span><span>${browsing ? "Local file · stored in this tab" : "Read-only · data from your PlayStation account"}</span></footer>
+          ${browsing ? `
+            <div class="saved-controls">
+              <label class="toggle"><input id="keep-sync" type="checkbox" disabled> Keep last sync on this device</label>
+              <button class="link" data-act="show-saved" hidden>View last sync</button>
+              <button class="link" data-act="clear-saved" hidden>Clear saved history</button>
+            </div>
+            <div id="saved-status" class="browse-status" role="status" hidden></div>
+            <div id="import-status" class="browse-status" role="status" hidden></div>` : ""}
+          <div class="list" id="list"></div>
+          <footer><span id="foot"></span><span id="source-note">${browsing ? "" : "Read-only · data from your PlayStation account"}</span></footer>
         </div>
       </div>`;
     (browsing ? document.body : document.documentElement).appendChild(host);
@@ -334,6 +350,9 @@
         event.target.replaceWith(placeholder);
       }, true);
       $("#import-file").addEventListener("change", importFile);
+      $("#keep-sync").addEventListener("change", (event) => savePreference({ type: "PSOH_SAVED_TOGGLE", enabled: event.target.checked }));
+      resetSavedView();
+      initializeSavedHistory();
       $("[data-act=import]").focus();
     } else {
       $(".wrap").addEventListener("click", (e) => { if (e.target.classList.contains("wrap")) close(); });
@@ -384,6 +403,77 @@
     buildYearOptions();
     root.querySelector("[data-act=export-menu]").disabled = false;
     render();
+  }
+
+  // ---------- saved sync ----------
+  async function initializeSavedHistory() {
+    let storageChanged = false;
+    extension.storage.onChanged.addListener((changes, area) => {
+      if (area !== "local" || !Object.hasOwn(changes, SAVED_KEY)) return;
+      storageChanged = true;
+      applySavedHistory(changes[SAVED_KEY].newValue ?? { enabled: false });
+    });
+    const saved = await sendMessage({ type: "PSOH_SAVED_GET" });
+    if (!storageChanged && saved) applySavedHistory(saved);
+    root.querySelector("#keep-sync").disabled = false;
+    if (!saved && !storageChanged) showSavedStatus("Could not read the saved history.");
+  }
+
+  function applySavedHistory(saved) {
+    savedHistory = saved;
+    if (!state.data?.fileName) {
+      if (saved.snapshot) showData(saved.snapshot);
+      else resetSavedView();
+    }
+    renderSavedControls();
+  }
+
+  function renderSavedControls() {
+    root.querySelector("#keep-sync").checked = savedHistory.enabled;
+    root.querySelector("[data-act=show-saved]").hidden = !savedHistory.snapshot || !state.data?.fileName;
+    root.querySelector("[data-act=clear-saved]").hidden = !savedHistory.snapshot;
+    root.querySelector("#source-note").textContent = state.data?.fileName ? "Local file · stored in this tab" :
+      savedHistory.snapshot ? "PSN sync · stored on this device" : "";
+  }
+
+  function resetSavedView() {
+    state.data = null;
+    resetFilters();
+    root.querySelector("#stats").replaceChildren();
+    root.querySelector("#tabs").replaceChildren();
+    root.querySelector("#year").replaceChildren(new Option("All years", "all"));
+    root.querySelector("#foot").textContent = "";
+    root.querySelector("[data-act=export-menu]").disabled = true;
+    root.querySelector("#menu").hidden = true;
+    const empty = document.createElement("div");
+    empty.className = "empty";
+    empty.textContent = savedHistory.enabled ? "No saved sync yet. Open your PlayStation order history to sync, or import a JSON export." :
+      "Import a JSON export, or turn on Keep last sync on this device to save your PSN orders here.";
+    root.querySelector("#list").replaceChildren(empty);
+  }
+
+  function resetFilters() {
+    state.cat = state.year = "all";
+    state.q = root.querySelector("#q").value = "";
+  }
+
+  function showSavedStatus(message) {
+    const status = root.querySelector("#saved-status");
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  async function savePreference(message) {
+    const keep = root.querySelector("#keep-sync");
+    const clear = root.querySelector("[data-act=clear-saved]");
+    keep.disabled = clear.disabled = true;
+    showSavedStatus("");
+    const success = await sendMessage(message);
+    keep.disabled = clear.disabled = false;
+    if (!success) {
+      renderSavedControls();
+      showSavedStatus("Could not update the saved history.");
+    }
   }
 
   function buildYearOptions() {
@@ -440,7 +530,7 @@
       }).join("");
     } else list.innerHTML = rows.map(rowHtml).join("");
 
-    const source = browsing ? state.data.fileName : `Updated ${new Date(state.data.at).toLocaleString()}`;
+    const source = state.data.fileName || `${browsing ? "Last synced" : "Updated"} ${new Date(state.data.at).toLocaleString()}`;
     root.querySelector("#foot").textContent = `Showing ${rows.length} of ${state.data.rows.length} items · ${source}`;
   }
 
@@ -501,9 +591,9 @@
       const rows = parseImport(text);
       const fmtSample = rows.find((r) => r.paid > 0 && r.paidFmt)?.paidFmt ||
         rows.find((r) => r.original > 0 && r.originalFmt)?.originalFmt || "0.00";
-      state.cat = state.year = "all";
-      state.q = root.querySelector("#q").value = "";
+      resetFilters();
       showData({ rows, fmtSample, fileName: file.name });
+      renderSavedControls();
     } catch (error) {
       if (request !== importRequest) return;
       status.textContent = error.message;
@@ -547,6 +637,14 @@
     if (act === "close") close();
     else if (act === "browse") sendMessage({ type: "PSOH_BROWSE" });
     else if (act === "import") root.querySelector("#import-file").click();
+    else if (act === "clear-saved") savePreference({ type: "PSOH_SAVED_CLEAR" });
+    else if (act === "show-saved") {
+      if (savedHistory.snapshot) {
+        resetFilters();
+        showData(savedHistory.snapshot);
+        renderSavedControls();
+      }
+    }
     else if (act === "refresh" || act === "retry") load(true);
     else if (act === "export-menu") menu.hidden = !menu.hidden;
     else if (act === "csv") download(fileBase() + ".csv", "﻿" + toDelimited(filtered(), ","), "text/csv;charset=utf-8");
